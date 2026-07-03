@@ -1,0 +1,467 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Strategy } from "../types";
+
+interface Props {
+  core: Strategy;
+  satellites: Strategy[];
+}
+
+interface ElectronState {
+  strategy: Strategy;
+  angle: number;
+  speed: number;
+  direction: 1 | -1;
+  radius: number;
+  inclination: number;
+  axisRotation: number;
+  size: number;
+  color: string;
+  glowColor: string;
+  _x?: number;
+  _y?: number;
+  _z?: number;
+}
+
+// Orbit planes distributed to look like a 3D atom
+const ORBIT_CONFIGS = [
+  { inclination: 1.15, axisRotation: 0.0 },
+  { inclination: 1.15, axisRotation: 1.05 },
+  { inclination: 1.15, axisRotation: 2.09 },
+  { inclination: 0.0,  axisRotation: 0.0 },
+  { inclination: 1.15, axisRotation: 3.14 },
+  { inclination: 1.15, axisRotation: 4.19 },
+  { inclination: 1.57, axisRotation: 0.0 },
+  { inclination: 1.57, axisRotation: 1.57 },
+];
+
+const GAIN_COLOR   = "#00d4ff";
+const GAIN_GLOW    = "#00aaff";
+const LOSS_COLOR   = "#ff6622";
+const LOSS_GLOW    = "#dd3300";
+
+function pseudoRand(seed: number, max = 1): number {
+  const s = Math.sin(seed * 9301 + 49297) * 233280;
+  return (s - Math.floor(s)) * max;
+}
+
+function formatReturn(ret: number): string {
+  return (ret >= 0 ? "+" : "") + ret.toFixed(2) + "%";
+}
+
+// ── 3D orbit position ─────────────────────────────────────────
+function orbitPos(
+  cx: number, cy: number,
+  R: number, incl: number, axisRot: number, theta: number
+): { x: number; y: number; z: number } {
+  const lx =  R * Math.cos(theta);
+  const ly =  R * Math.sin(theta) * Math.cos(incl);
+  const lz =  R * Math.sin(theta) * Math.sin(incl);
+
+  return {
+    x: cx + lx * Math.cos(axisRot) - ly * Math.sin(axisRot),
+    y: cy + lx * Math.sin(axisRot) + ly * Math.cos(axisRot),
+    z: lz,
+  };
+}
+
+// ── Orbital ring (back or front half) ─────────────────────────
+function drawRingHalf(
+  ctx: CanvasRenderingContext2D,
+  cx: number, cy: number,
+  R: number, incl: number, axisRot: number,
+  half: "back" | "front",
+  color: string
+) {
+  const steps = 80;
+  const isFront = half === "front";
+  const startTheta = isFront ? 0       : Math.PI;
+  const endTheta   = isFront ? Math.PI : Math.PI * 2;
+  const alpha      = isFront ? 0.90    : 0.25;
+  const width      = isFront ? 2.5     : 1.2;
+
+  // Outer tube shadow (dark)
+  ctx.beginPath();
+  for (let i = 0; i <= steps; i++) {
+    const theta = startTheta + (i / steps) * (endTheta - startTheta);
+    const pos = orbitPos(cx, cy, R, incl, axisRot, theta);
+    i === 0 ? ctx.moveTo(pos.x, pos.y) : ctx.lineTo(pos.x, pos.y);
+  }
+  ctx.strokeStyle = `rgba(0,0,0,${alpha * 0.5})`;
+  ctx.lineWidth = width + 3;
+  ctx.stroke();
+
+  // Main ring
+  ctx.beginPath();
+  for (let i = 0; i <= steps; i++) {
+    const theta = startTheta + (i / steps) * (endTheta - startTheta);
+    const pos = orbitPos(cx, cy, R, incl, axisRot, theta);
+    i === 0 ? ctx.moveTo(pos.x, pos.y) : ctx.lineTo(pos.x, pos.y);
+  }
+  ctx.strokeStyle = hex2rgba(color, alpha);
+  ctx.lineWidth = width;
+  ctx.stroke();
+
+  // Highlight (bright center line)
+  if (isFront) {
+    ctx.beginPath();
+    for (let i = 0; i <= steps; i++) {
+      const theta = startTheta + (i / steps) * (endTheta - startTheta);
+      const pos = orbitPos(cx, cy, R, incl, axisRot, theta);
+      i === 0 ? ctx.moveTo(pos.x, pos.y) : ctx.lineTo(pos.x, pos.y);
+    }
+    ctx.strokeStyle = `rgba(255,255,255,0.35)`;
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+  }
+}
+
+// ── Electron (glowing sphere) ─────────────────────────────────
+function drawElectron(
+  ctx: CanvasRenderingContext2D,
+  x: number, y: number, size: number,
+  color: string, glowColor: string
+) {
+  // Glow halo
+  const halo = ctx.createRadialGradient(x, y, 0, x, y, size * 3);
+  halo.addColorStop(0, hex2rgba(glowColor, 0.5));
+  halo.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(x, y, size * 3, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Sphere body
+  const sphere = ctx.createRadialGradient(x - size * 0.3, y - size * 0.35, size * 0.05, x, y, size);
+  sphere.addColorStop(0, "#ffffff");
+  sphere.addColorStop(0.25, lighten(color, 80));
+  sphere.addColorStop(0.7, color);
+  sphere.addColorStop(1, darken(color, 60));
+  ctx.beginPath();
+  ctx.arc(x, y, size, 0, Math.PI * 2);
+  ctx.fillStyle = sphere;
+  ctx.fill();
+}
+
+// ── Nucleus ───────────────────────────────────────────────────
+function drawNucleus(
+  ctx: CanvasRenderingContext2D,
+  cx: number, cy: number, r: number,
+  time: number, name: string, ret: number
+) {
+  // Outer glow
+  const glow = ctx.createRadialGradient(cx, cy, r * 0.3, cx, cy, r * 2.5);
+  glow.addColorStop(0, "rgba(255,180,50,0.25)");
+  glow.addColorStop(0.4, "rgba(200,80,20,0.12)");
+  glow.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 2.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Nucleon definitions (protons=red, neutrons=white)
+  const nucleons = [
+    { ox: 0.0,  oy: -0.45, type: "p" },
+    { ox: 0.4,  oy: -0.2,  type: "n" },
+    { ox: 0.4,  oy:  0.25, type: "p" },
+    { ox: 0.0,  oy:  0.5,  type: "n" },
+    { ox: -0.4, oy:  0.2,  type: "p" },
+    { ox: -0.4, oy: -0.25, type: "n" },
+    { ox: 0.0,  oy:  0.0,  type: "p" },
+    { ox: 0.15, oy: -0.1,  type: "n" },
+  ];
+
+  const rot = time * 0.00008;
+
+  // Draw neutrons first (back layer)
+  nucleons.filter(n => n.type === "n").forEach(n => {
+    const nx = cx + (n.ox * Math.cos(rot) - n.oy * Math.sin(rot * 0.7)) * r;
+    const ny = cy + (n.ox * Math.sin(rot) + n.oy * Math.cos(rot * 0.7)) * r;
+    drawNucleon(ctx, nx, ny, r * 0.38, "#d0d8f0", "#8090b0");
+  });
+
+  // Draw protons (front layer)
+  nucleons.filter(n => n.type === "p").forEach(n => {
+    const nx = cx + (n.ox * Math.cos(rot) - n.oy * Math.sin(rot * 0.7)) * r;
+    const ny = cy + (n.ox * Math.sin(rot) + n.oy * Math.cos(rot * 0.7)) * r;
+    drawNucleon(ctx, nx, ny, r * 0.38, "#ff5544", "#991122");
+  });
+
+  // Center core glow
+  const cg = ctx.createRadialGradient(cx - r * 0.1, cy - r * 0.15, 0, cx, cy, r * 0.8);
+  cg.addColorStop(0, "rgba(255,220,150,0.4)");
+  cg.addColorStop(1, "rgba(255,80,20,0)");
+  ctx.fillStyle = cg;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.8, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Label
+  const shortName = name.length > 18 ? name.slice(0, 16) + "…" : name;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.font = "bold 11px Inter,Arial,sans-serif";
+  ctx.fillStyle = "rgba(0,0,0,0.7)";
+  ctx.fillText(shortName, cx + 1, cy + r * 1.2 + 1);
+  ctx.fillStyle = "#ffe8a0";
+  ctx.fillText(shortName, cx, cy + r * 1.2);
+
+  ctx.font = "10px Inter,Arial,sans-serif";
+  const retColor = ret >= 0 ? "#6effb0" : "#ff8866";
+  ctx.fillStyle = "rgba(0,0,0,0.7)";
+  ctx.fillText(formatReturn(ret), cx + 1, cy + r * 1.2 + 15);
+  ctx.fillStyle = retColor;
+  ctx.fillText(formatReturn(ret), cx, cy + r * 1.2 + 14);
+}
+
+function drawNucleon(
+  ctx: CanvasRenderingContext2D,
+  x: number, y: number, r: number,
+  colorLight: string, colorDark: string
+) {
+  const g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.35, r * 0.05, x, y, r);
+  g.addColorStop(0, "#ffffff");
+  g.addColorStop(0.2, colorLight);
+  g.addColorStop(0.7, colorDark);
+  g.addColorStop(1, "rgba(0,0,0,0.8)");
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = g;
+  ctx.fill();
+}
+
+// ── Background ────────────────────────────────────────────────
+function drawBackground(
+  ctx: CanvasRenderingContext2D,
+  W: number, H: number, cx: number, cy: number,
+  time: number
+) {
+  ctx.fillStyle = "#04061a";
+  ctx.fillRect(0, 0, W, H);
+
+  // Nebula glow at center
+  const pulse = Math.sin(time * 0.0005) * 0.08 + 0.18;
+  const nebula = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.min(W, H) * 0.45);
+  nebula.addColorStop(0, `rgba(10,30,80,${pulse})`);
+  nebula.addColorStop(0.5, `rgba(5,15,50,${pulse * 0.5})`);
+  nebula.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = nebula;
+  ctx.fillRect(0, 0, W, H);
+
+  // Stars
+  for (let i = 0; i < 160; i++) {
+    const sx = pseudoRand(i * 4,     W);
+    const sy = pseudoRand(i * 4 + 1, H);
+    const br = pseudoRand(i * 4 + 2, 1.2) + 0.2;
+    const tw = Math.sin(time * 0.0008 * (0.5 + pseudoRand(i * 4 + 3)) + i) * 0.3 + 0.7;
+    ctx.beginPath();
+    ctx.arc(sx, sy, br * tw, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(200,220,255,${tw * 0.8})`;
+    ctx.fill();
+  }
+}
+
+// ── Electron label ────────────────────────────────────────────
+function drawElectronLabel(
+  ctx: CanvasRenderingContext2D,
+  x: number, y: number, r: number, strategy: Strategy
+) {
+  const labelY = y + r + 6;
+  const name = strategy.name.length > 14 ? strategy.name.slice(0, 13) + "…" : strategy.name;
+  const fontSize = Math.max(8, Math.min(11, r * 1.5));
+
+  ctx.font = `bold ${fontSize}px Inter,Arial,sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+
+  ctx.fillStyle = "rgba(0,0,20,0.75)";
+  ctx.fillText(name, x + 1, labelY + 1);
+  ctx.fillStyle = "#e8f4ff";
+  ctx.fillText(name, x, labelY);
+
+  ctx.font = `${fontSize - 1}px Inter,Arial,sans-serif`;
+  const retColor = strategy.return >= 0 ? "#5af0c0" : "#ff8855";
+  ctx.fillStyle = "rgba(0,0,20,0.75)";
+  ctx.fillText(formatReturn(strategy.return), x + 1, labelY + fontSize + 2);
+  ctx.fillStyle = retColor;
+  ctx.fillText(formatReturn(strategy.return), x, labelY + fontSize + 1);
+}
+
+// ── Helpers ───────────────────────────────────────────────────
+function hex2rgba(hex: string, alpha: number): string {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
+function lighten(hex: string, amount: number): string {
+  const r = Math.min(255, parseInt(hex.slice(1, 3), 16) + amount);
+  const g = Math.min(255, parseInt(hex.slice(3, 5), 16) + amount);
+  const b = Math.min(255, parseInt(hex.slice(5, 7), 16) + amount);
+  return `rgb(${r},${g},${b})`;
+}
+
+function darken(hex: string, amount: number): string {
+  const r = Math.max(0, parseInt(hex.slice(1, 3), 16) - amount);
+  const g = Math.max(0, parseInt(hex.slice(3, 5), 16) - amount);
+  const b = Math.max(0, parseInt(hex.slice(5, 7), 16) - amount);
+  return `rgb(${r},${g},${b})`;
+}
+
+// ── Main component ─────────────────────────────────────────────
+export default function AtomSystem({ core, satellites }: Props) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const animRef   = useRef<number>(0);
+  const statesRef = useRef<ElectronState[]>([]);
+  const [tooltip, setTooltip] = useState<{ x: number; y: number; s: Strategy } | null>(null);
+
+  useEffect(() => {
+    const maxWeight = Math.max(...satellites.map(s => s.weight), 1);
+
+    statesRef.current = satellites.map((s, i) => {
+      const cfg = ORBIT_CONFIGS[i % ORBIT_CONFIGS.length];
+      const gain = s.return >= 0;
+      return {
+        strategy:    s,
+        angle:       (i / satellites.length) * Math.PI * 2,
+        speed:       0.000225 + Math.min(Math.abs(s.return) / 20, 1) * 0.0006,
+        direction:   gain ? 1 : -1,
+        radius:      130 + (i % 3) * 30,
+        inclination: cfg.inclination,
+        axisRotation:cfg.axisRotation,
+        size:        8 + (s.weight / maxWeight) * 16,
+        color:       gain ? GAIN_COLOR : LOSS_COLOR,
+        glowColor:   gain ? GAIN_GLOW  : LOSS_GLOW,
+      };
+    });
+  }, [satellites]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    let lastTime = 0;
+
+    function draw(ts: number) {
+      const dt = Math.min(ts - lastTime, 50);
+      lastTime = ts;
+
+      const W  = canvas!.width;
+      const H  = canvas!.height;
+      const cx = W / 2;
+      const cy = H / 2;
+
+      ctx!.clearRect(0, 0, W, H);
+      drawBackground(ctx!, W, H, cx, cy, ts);
+
+      // ── 1. Back halves of all rings ──────────────────────────
+      statesRef.current.forEach(el => {
+        drawRingHalf(ctx!, cx, cy, el.radius, el.inclination, el.axisRotation, "back", el.color);
+      });
+
+      // ── 2. Nucleus ──────────────────────────────────────────
+      drawNucleus(ctx!, cx, cy, 32, ts, core.name, core.return);
+
+      // ── 3. Front halves + electrons ─────────────────────────
+      // Sort by z so closer electrons render on top
+      const states = [...statesRef.current];
+      states.sort((a, b) => (a._z ?? 0) - (b._z ?? 0));
+
+      // Draw front rings in z-order
+      states.forEach(el => {
+        drawRingHalf(ctx!, cx, cy, el.radius, el.inclination, el.axisRotation, "front", el.color);
+      });
+
+      // Update + draw electrons
+      statesRef.current.forEach(el => {
+        el.angle += el.direction * el.speed * dt;
+        const pos = orbitPos(cx, cy, el.radius, el.inclination, el.axisRotation, el.angle);
+        el._x = pos.x;
+        el._y = pos.y;
+        el._z = pos.z;
+
+        // Only draw electron if it's not behind the nucleus (z-culling is soft)
+        const depthFade = Math.max(0.3, (pos.z / el.radius + 1) / 2);
+        ctx!.globalAlpha = depthFade;
+        drawElectron(ctx!, pos.x, pos.y, el.size, el.color, el.glowColor);
+        ctx!.globalAlpha = 1;
+
+        drawElectronLabel(ctx!, pos.x, pos.y, el.size, el.strategy);
+      });
+
+      animRef.current = requestAnimationFrame(draw);
+    }
+
+    animRef.current = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(animRef.current);
+  }, [core, satellites]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const resize = () => {
+      canvas.width  = canvas.offsetWidth;
+      canvas.height = canvas.offsetHeight;
+    };
+    resize();
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, []);
+
+  function handleMouseMove(e: React.MouseEvent<HTMLCanvasElement>) {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    for (const el of statesRef.current) {
+      if (el._x === undefined) continue;
+      const dx = mx - el._x;
+      const dy = my - el._y!;
+      if (Math.sqrt(dx * dx + dy * dy) < el.size + 10) {
+        setTooltip({ x: e.clientX, y: e.clientY, s: el.strategy });
+        return;
+      }
+    }
+    setTooltip(null);
+  }
+
+  return (
+    <div className="relative w-full h-full">
+      <canvas
+        ref={canvasRef}
+        className="w-full h-full cursor-crosshair"
+        onMouseMove={handleMouseMove}
+        onMouseLeave={() => setTooltip(null)}
+      />
+      {tooltip && (
+        <div
+          className="fixed z-50 bg-gray-900/95 border border-cyan-800/60 rounded-xl p-4 pointer-events-none shadow-2xl min-w-[200px]"
+          style={{ left: tooltip.x + 16, top: tooltip.y - 10 }}
+        >
+          <div className="font-bold text-white text-sm mb-2">{tooltip.s.name}</div>
+          <div className="flex justify-between gap-4 text-xs">
+            <span className="text-gray-400">Peso</span>
+            <span className="text-white font-semibold">{tooltip.s.weight.toFixed(2)}%</span>
+          </div>
+          <div className="flex justify-between gap-4 text-xs mt-1">
+            <span className="text-gray-400">Rendimento</span>
+            <span className={`font-semibold ${tooltip.s.return >= 0 ? "text-cyan-400" : "text-orange-400"}`}>
+              {formatReturn(tooltip.s.return)}
+            </span>
+          </div>
+          <div className="flex justify-between gap-4 text-xs mt-1">
+            <span className="text-gray-400">Orbita</span>
+            <span className={tooltip.s.return >= 0 ? "text-cyan-400" : "text-orange-400"}>
+              {tooltip.s.return >= 0 ? "⟳ orario" : "⟲ antiorario"}
+            </span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
