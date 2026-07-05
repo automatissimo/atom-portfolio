@@ -13,8 +13,15 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Solar Portfolio",
-  description: "Visualizzazione del portafoglio finanziario come sistema solare",
+  title: "Atom Portfolio",
+  description:
+    "Visualizza il tuo portafoglio finanziario come un modello atomico 3D: il nucleo è la strategia core, gli elettroni sono i satelliti che orbitano — orario per i guadagni, antiorario per le perdite.",
+  keywords: ["portafoglio", "investimenti", "visualizzazione", "atomo", "finanza", "Excel"],
+  openGraph: {
+    title: "Atom Portfolio",
+    description: "Il tuo portafoglio come modello atomico 3D interattivo.",
+    type: "website",
+  },
 };
 
 export default function RootLayout({
@@ -24,7 +31,7 @@ export default function RootLayout({
 }>) {
   return (
     <html
-      lang="en"
+      lang="it"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">{children}</body>
