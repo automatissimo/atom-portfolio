@@ -49,15 +49,15 @@ export default function Portfolio({ core, satellites, onReset }: Props) {
         <div className="text-xs text-gray-400 uppercase tracking-wider mb-3">Legenda</div>
         <div className="space-y-2 text-xs text-gray-300">
           <div className="flex items-center gap-2">
-            <span className="text-yellow-400 text-base">☀️</span>
+            <span className="text-base">⚛️</span>
             <span>Nucleo (strategia core)</span>
           </div>
           <div className="flex items-center gap-2">
-            <div className="w-4 h-4 rounded-full bg-blue-500 border-2 border-green-400" />
+            <div className="w-4 h-4 rounded-full" style={{ background: GAIN_COLOR }} />
             <span>Orbita oraria = rendimento positivo</span>
           </div>
           <div className="flex items-center gap-2">
-            <div className="w-4 h-4 rounded-full bg-purple-500 border-2 border-red-400" />
+            <div className="w-4 h-4 rounded-full" style={{ background: LOSS_COLOR }} />
             <span>Orbita antioraria = perdita</span>
           </div>
           <div className="flex items-center gap-2 mt-1">
@@ -73,7 +73,7 @@ export default function Portfolio({ core, satellites, onReset }: Props) {
 
       {/* Core */}
       <div className="bg-yellow-500/10 border border-yellow-600/40 rounded-xl p-3">
-        <div className="text-xs text-yellow-400 uppercase tracking-wider mb-2">☀️ Core</div>
+        <div className="text-xs text-yellow-400 uppercase tracking-wider mb-2">⚛️ Core</div>
         <div className="font-semibold text-white text-sm mb-1">{core.name}</div>
         <div className="flex justify-between text-xs">
           <span className="text-gray-400">Peso: <span className="text-white">{core.weight.toFixed(1)}%</span></span>
@@ -92,7 +92,8 @@ export default function Portfolio({ core, satellites, onReset }: Props) {
               <div className="flex items-center gap-2 min-w-0 flex-1">
                 <div
                   className="w-2.5 h-2.5 rounded-full flex-shrink-0"
-                  style={{ background: ORBIT_COLORS[i % ORBIT_COLORS.length] }}
+                  style={{ background: s.return >= 0 ? GAIN_COLOR : LOSS_COLOR }}
+                  title={s.return >= 0 ? "Orbita oraria (guadagno)" : "Orbita antioraria (perdita)"}
                 />
                 <span className="text-gray-200 truncate" title={s.name}>{s.name}</span>
               </div>
@@ -115,7 +116,6 @@ export default function Portfolio({ core, satellites, onReset }: Props) {
   );
 }
 
-const ORBIT_COLORS = [
-  "#3b82f6", "#8b5cf6", "#06b6d4", "#10b981",
-  "#f59e0b", "#ef4444", "#ec4899", "#14b8a6",
-];
+// Kept in sync with the electron colours in AtomSystem
+const GAIN_COLOR = "#00d4ff";
+const LOSS_COLOR = "#ff6622";

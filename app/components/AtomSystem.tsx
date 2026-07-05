@@ -350,11 +350,14 @@ export default function AtomSystem({ core, satellites }: Props) {
       const dt = Math.min(ts - lastTime, 50);
       lastTime = ts;
 
-      const W  = canvas!.width;
-      const H  = canvas!.height;
+      // Backing store is sized in device pixels (HiDPI); draw in CSS pixels
+      const dpr = window.devicePixelRatio || 1;
+      const W  = canvas!.width / dpr;
+      const H  = canvas!.height / dpr;
       const cx = W / 2;
       const cy = H / 2;
 
+      ctx!.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx!.clearRect(0, 0, W, H);
       drawBackground(ctx!, W, H, cx, cy, ts);
 
@@ -404,8 +407,9 @@ export default function AtomSystem({ core, satellites }: Props) {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const resize = () => {
-      canvas.width  = canvas.offsetWidth;
-      canvas.height = canvas.offsetHeight;
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width  = Math.round(canvas.offsetWidth * dpr);
+      canvas.height = Math.round(canvas.offsetHeight * dpr);
     };
     resize();
     window.addEventListener("resize", resize);

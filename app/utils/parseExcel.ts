@@ -36,19 +36,10 @@ export function parseExcelFile(file: File): Promise<ParsedPortfolio> {
                 .replace(",", ".")
                 .replace("%", "")
             );
-            const isCore =
-              String(row["Core"] || row["core"] || row["CORE"] || "")
-                .trim()
-                .toLowerCase() === "si" ||
-              String(row["Core"] || row["core"] || row["CORE"] || "")
-                .trim()
-                .toLowerCase() === "sì" ||
-              String(row["Core"] || row["core"] || row["CORE"] || "")
-                .trim()
-                .toLowerCase() === "yes" ||
-              String(row["Core"] || row["core"] || row["CORE"] || "")
-                .trim()
-                .toLowerCase() === "true";
+            const coreValue = String(row["Core"] || row["core"] || row["CORE"] || "")
+              .trim()
+              .toLowerCase();
+            const isCore = ["si", "sì", "yes", "true", "x", "1"].includes(coreValue);
 
             return { name, weight, return: ret, isCore };
           });
