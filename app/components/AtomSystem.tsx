@@ -36,10 +36,32 @@ const ORBIT_CONFIGS = [
   { inclination: 1.57, axisRotation: 1.57 },
 ];
 
-const GAIN_COLOR   = "#00d4ff";
-const GAIN_GLOW    = "#00aaff";
-const LOSS_COLOR   = "#ff6622";
-const LOSS_GLOW    = "#dd3300";
+// ── Colour system ─────────────────────────────────────────────
+// Continuous diverging palette: the hue shifts with the *magnitude*
+// of the return, so a +2% and a +18% are visibly different shades.
+// Gains sweep teal → cyan → blue, losses sweep amber → orange → red.
+function hslToHex(h: number, s: number, l: number): string {
+  s /= 100;
+  l /= 100;
+  const a = s * Math.min(l, 1 - l);
+  const f = (n: number) => {
+    const k = (n + h / 30) % 12;
+    const c = l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+    return Math.round(c * 255)
+      .toString(16)
+      .padStart(2, "0");
+  };
+  return `#${f(0)}${f(8)}${f(4)}`;
+}
+
+function returnColor(ret: number): { color: string; glow: string } {
+  const m = Math.min(Math.abs(ret) / 25, 1); // 0 (flat) → 1 (extreme)
+  const hue = ret >= 0 ? 165 + 40 * m : 45 - 45 * m;
+  return {
+    color: hslToHex(hue, 90, 56),
+    glow: hslToHex(hue, 95, 46),
+  };
+}
 
 function pseudoRand(seed: number, max = 1): number {
   const s = Math.sin(seed * 9301 + 49297) * 233280;
@@ -145,57 +167,78 @@ function drawElectron(
 }
 
 // ── Nucleus ───────────────────────────────────────────────────
+// Nucleons packed in a 3D cluster (unit coords), tumbled in real time.
+const NUCLEONS: { x: number; y: number; z: number; t: "p" | "n" }[] = [
+  { x:  0.00, y:  0.00, z:  0.00, t: "p" },
+  { x:  0.52, y:  0.10, z:  0.05, t: "n" },
+  { x: -0.48, y: -0.08, z:  0.12, t: "n" },
+  { x:  0.12, y:  0.50, z: -0.10, t: "p" },
+  { x: -0.14, y: -0.52, z:  0.08, t: "p" },
+  { x:  0.30, y: -0.30, z:  0.42, t: "n" },
+  { x: -0.32, y:  0.30, z: -0.38, t: "n" },
+  { x:  0.34, y:  0.34, z:  0.34, t: "p" },
+  { x: -0.36, y: -0.34, z: -0.30, t: "p" },
+  { x:  0.10, y: -0.20, z: -0.52, t: "n" },
+  { x: -0.10, y:  0.22, z:  0.52, t: "n" },
+  { x:  0.46, y: -0.42, z: -0.14, t: "p" },
+  { x: -0.46, y:  0.42, z:  0.16, t: "p" },
+  { x:  0.05, y:  0.06, z: -0.30, t: "n" },
+];
+
+// Rotate a point around the Y then X axis.
+function rot3(
+  p: { x: number; y: number; z: number },
+  ay: number, ax: number
+): { x: number; y: number; z: number } {
+  const cay = Math.cos(ay), say = Math.sin(ay);
+  const x1 =  p.x * cay + p.z * say;
+  const z1 = -p.x * say + p.z * cay;
+  const cax = Math.cos(ax), sax = Math.sin(ax);
+  const y2 = p.y * cax - z1 * sax;
+  const z2 = p.y * sax + z1 * cax;
+  return { x: x1, y: y2, z: z2 };
+}
+
+// Multiply an #rrggbb colour by a brightness factor.
+function shade(hex: string, f: number): string {
+  const r = Math.round(Math.min(255, parseInt(hex.slice(1, 3), 16) * f));
+  const g = Math.round(Math.min(255, parseInt(hex.slice(3, 5), 16) * f));
+  const b = Math.round(Math.min(255, parseInt(hex.slice(5, 7), 16) * f));
+  return `rgb(${r},${g},${b})`;
+}
+
 function drawNucleus(
   ctx: CanvasRenderingContext2D,
   cx: number, cy: number, r: number,
   time: number, name: string, ret: number
 ) {
   // Outer glow
-  const glow = ctx.createRadialGradient(cx, cy, r * 0.3, cx, cy, r * 2.5);
-  glow.addColorStop(0, "rgba(255,180,50,0.25)");
-  glow.addColorStop(0.4, "rgba(200,80,20,0.12)");
+  const glow = ctx.createRadialGradient(cx, cy, r * 0.3, cx, cy, r * 2.7);
+  glow.addColorStop(0, "rgba(255,190,70,0.28)");
+  glow.addColorStop(0.4, "rgba(210,90,25,0.13)");
   glow.addColorStop(1, "rgba(0,0,0,0)");
   ctx.fillStyle = glow;
   ctx.beginPath();
-  ctx.arc(cx, cy, r * 2.5, 0, Math.PI * 2);
+  ctx.arc(cx, cy, r * 2.7, 0, Math.PI * 2);
   ctx.fill();
 
-  // Nucleon definitions (protons=red, neutrons=white)
-  const nucleons = [
-    { ox: 0.0,  oy: -0.45, type: "p" },
-    { ox: 0.4,  oy: -0.2,  type: "n" },
-    { ox: 0.4,  oy:  0.25, type: "p" },
-    { ox: 0.0,  oy:  0.5,  type: "n" },
-    { ox: -0.4, oy:  0.2,  type: "p" },
-    { ox: -0.4, oy: -0.25, type: "n" },
-    { ox: 0.0,  oy:  0.0,  type: "p" },
-    { ox: 0.15, oy: -0.1,  type: "n" },
-  ];
+  // Tumble the cluster in 3D, project orthographically, sort back → front.
+  const ay = time * 0.0003;
+  const ax = Math.sin(time * 0.00022) * 0.6;
+  const spread = 1.4;
 
-  const rot = time * 0.00008;
-
-  // Draw neutrons first (back layer)
-  nucleons.filter(n => n.type === "n").forEach(n => {
-    const nx = cx + (n.ox * Math.cos(rot) - n.oy * Math.sin(rot * 0.7)) * r;
-    const ny = cy + (n.ox * Math.sin(rot) + n.oy * Math.cos(rot * 0.7)) * r;
-    drawNucleon(ctx, nx, ny, r * 0.38, "#d0d8f0", "#8090b0");
+  const projected = NUCLEONS.map((nuc) => {
+    const p = rot3(nuc, ay, ax);
+    return {
+      sx: cx + p.x * r * spread,
+      sy: cy + p.y * r * spread,
+      z: p.z,
+      rad: r * 0.5 * (1 + p.z * 0.3), // perspective: closer = bigger
+      type: nuc.t,
+    };
   });
-
-  // Draw protons (front layer)
-  nucleons.filter(n => n.type === "p").forEach(n => {
-    const nx = cx + (n.ox * Math.cos(rot) - n.oy * Math.sin(rot * 0.7)) * r;
-    const ny = cy + (n.ox * Math.sin(rot) + n.oy * Math.cos(rot * 0.7)) * r;
-    drawNucleon(ctx, nx, ny, r * 0.38, "#ff5544", "#991122");
-  });
-
-  // Center core glow
-  const cg = ctx.createRadialGradient(cx - r * 0.1, cy - r * 0.15, 0, cx, cy, r * 0.8);
-  cg.addColorStop(0, "rgba(255,220,150,0.4)");
-  cg.addColorStop(1, "rgba(255,80,20,0)");
-  ctx.fillStyle = cg;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r * 0.8, 0, Math.PI * 2);
-  ctx.fill();
+  projected.sort((a, b) => a.z - b.z);
+  projected.forEach((n) => drawNucleon(ctx, n.sx, n.sy, n.rad, n.z, n.type));
 
   // Label
   const shortName = name.length > 18 ? name.slice(0, 16) + "…" : name;
@@ -203,32 +246,79 @@ function drawNucleus(
   ctx.textBaseline = "top";
   ctx.font = "bold 11px Inter,Arial,sans-serif";
   ctx.fillStyle = "rgba(0,0,0,0.7)";
-  ctx.fillText(shortName, cx + 1, cy + r * 1.2 + 1);
+  ctx.fillText(shortName, cx + 1, cy + r * 1.9 + 1);
   ctx.fillStyle = "#ffe8a0";
-  ctx.fillText(shortName, cx, cy + r * 1.2);
+  ctx.fillText(shortName, cx, cy + r * 1.9);
 
   ctx.font = "10px Inter,Arial,sans-serif";
   const retColor = ret >= 0 ? "#6effb0" : "#ff8866";
   ctx.fillStyle = "rgba(0,0,0,0.7)";
-  ctx.fillText(formatReturn(ret), cx + 1, cy + r * 1.2 + 15);
+  ctx.fillText(formatReturn(ret), cx + 1, cy + r * 1.9 + 15);
   ctx.fillStyle = retColor;
-  ctx.fillText(formatReturn(ret), cx, cy + r * 1.2 + 14);
+  ctx.fillText(formatReturn(ret), cx, cy + r * 1.9 + 14);
 }
 
+// A single glossy nucleon lit from the upper-left, depth-shaded.
 function drawNucleon(
   ctx: CanvasRenderingContext2D,
-  x: number, y: number, r: number,
-  colorLight: string, colorDark: string
+  x: number, y: number, rad: number,
+  z: number, type: "p" | "n"
 ) {
-  const g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.35, r * 0.05, x, y, r);
-  g.addColorStop(0, "#ffffff");
-  g.addColorStop(0.2, colorLight);
-  g.addColorStop(0.7, colorDark);
-  g.addColorStop(1, "rgba(0,0,0,0.8)");
+  const depth = (z + 1) / 2;          // 0 = far, 1 = near
+  const dim = 0.55 + 0.45 * depth;    // depth fog
+
+  // Soft contact shadow to separate overlapping nucleons
+  const sh = ctx.createRadialGradient(x, y + rad * 0.15, rad * 0.2, x, y + rad * 0.15, rad * 1.3);
+  sh.addColorStop(0, "rgba(0,0,0,0.30)");
+  sh.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = sh;
   ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.arc(x, y + rad * 0.1, rad * 1.3, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Palette: protons warm red, neutrons cool pearly silver
+  const pal =
+    type === "p"
+      ? { light: "#ff9c86", mid: "#f0463a", dark: "#6e0f0c", rim: "255,120,80" }
+      : { light: "#f4f7ff", mid: "#b4c1e0", dark: "#33436a", rim: "130,195,255" };
+
+  // Sphere body
+  const g = ctx.createRadialGradient(x - rad * 0.35, y - rad * 0.4, rad * 0.05, x, y, rad);
+  g.addColorStop(0, shade("#ffffff", dim));
+  g.addColorStop(0.18, shade(pal.light, dim));
+  g.addColorStop(0.62, shade(pal.mid, dim));
+  g.addColorStop(1, shade(pal.dark, dim));
+  ctx.beginPath();
+  ctx.arc(x, y, rad, 0, Math.PI * 2);
   ctx.fillStyle = g;
   ctx.fill();
+
+  // Coloured fresnel rim (adds palette richness at the edges)
+  ctx.beginPath();
+  ctx.arc(x, y, rad * 0.97, 0, Math.PI * 2);
+  ctx.strokeStyle = `rgba(${pal.rim},${0.4 * dim})`;
+  ctx.lineWidth = rad * 0.12;
+  ctx.stroke();
+
+  // Primary specular highlight
+  const sp = ctx.createRadialGradient(
+    x - rad * 0.3, y - rad * 0.36, 0,
+    x - rad * 0.3, y - rad * 0.36, rad * 0.5
+  );
+  sp.addColorStop(0, `rgba(255,255,255,${0.92 * dim})`);
+  sp.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = sp;
+  ctx.beginPath();
+  ctx.arc(x - rad * 0.28, y - rad * 0.34, rad * 0.45, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Neutrons get an extra glossy sparkle for a pearlescent finish
+  if (type === "n") {
+    ctx.fillStyle = `rgba(255,255,255,${0.55 * dim})`;
+    ctx.beginPath();
+    ctx.arc(x + rad * 0.26, y + rad * 0.3, rad * 0.11, 0, Math.PI * 2);
+    ctx.fill();
+  }
 }
 
 // ── Background ────────────────────────────────────────────────
@@ -323,6 +413,7 @@ export default function AtomSystem({ core, satellites }: Props) {
     statesRef.current = satellites.map((s, i) => {
       const cfg = ORBIT_CONFIGS[i % ORBIT_CONFIGS.length];
       const gain = s.return >= 0;
+      const { color, glow } = returnColor(s.return);
       return {
         strategy:    s,
         angle:       (i / satellites.length) * Math.PI * 2,
@@ -332,8 +423,8 @@ export default function AtomSystem({ core, satellites }: Props) {
         inclination: cfg.inclination,
         axisRotation:cfg.axisRotation,
         size:        8 + (s.weight / maxWeight) * 16,
-        color:       gain ? GAIN_COLOR : LOSS_COLOR,
-        glowColor:   gain ? GAIN_GLOW  : LOSS_GLOW,
+        color,
+        glowColor:   glow,
       };
     });
   }, [satellites]);

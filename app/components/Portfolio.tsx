@@ -53,12 +53,21 @@ export default function Portfolio({ core, satellites, onReset }: Props) {
             <span>Nucleo (strategia core)</span>
           </div>
           <div className="flex items-center gap-2">
-            <div className="w-4 h-4 rounded-full" style={{ background: GAIN_COLOR }} />
+            <div
+              className="w-6 h-3 rounded-full"
+              style={{ background: "linear-gradient(90deg,#2ee6c0,#00d4ff,#3b82f6)" }}
+            />
             <span>Orbita oraria = rendimento positivo</span>
           </div>
           <div className="flex items-center gap-2">
-            <div className="w-4 h-4 rounded-full" style={{ background: LOSS_COLOR }} />
+            <div
+              className="w-6 h-3 rounded-full"
+              style={{ background: "linear-gradient(90deg,#ffcc33,#ff8a1f,#ff3b20)" }}
+            />
             <span>Orbita antioraria = perdita</span>
+          </div>
+          <div className="flex items-center gap-2 text-gray-400">
+            <span className="text-[11px]">Tonalità più intensa = rendimento più marcato</span>
           </div>
           <div className="flex items-center gap-2 mt-1">
             <div className="flex gap-1 items-end">
